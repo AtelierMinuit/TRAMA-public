@@ -20,3 +20,7 @@ Desktop development additionally requires Rust and Tauri prerequisites. No insta
 ## License
 
 AGPL-3.0-only. See LICENSE and THIRD_PARTY_NOTICES.md. Third-party components retain their own licenses.
+
+## Verified baseline
+
+On Apple Silicon, Node 24.19.0 and pnpm 11.24.0: 9/9 frontend/domain tests passed and the Vite production build succeeded. Native Tauri packaging and GUI behavior have not been revalidated in this public snapshot.
