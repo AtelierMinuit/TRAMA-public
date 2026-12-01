@@ -3,10 +3,10 @@
 ## Medidas implementadas
 
 - CSP explícita sin `connect-src` remoto.
-- Capabilities Tauri mínimas para core, Dialog y SQL; no se habilita shell ni filesystem plugin global.
-- Lectura/escritura Rust limitada a rutas absolutas seleccionadas, extensiones esperadas y 50 MiB.
-- Escritura por archivo temporal y rename.
-- Validación del contenedor `.trama`, límite comprimido de 20 MiB, límite descomprimido de 50 MiB y rechazo de rutas absolutas, separadores Windows y `..`.
+- Capabilities Tauri para core y mensajes Dialog; no se asignan capacidades SQL a la webview. El backend conserva SQLx y el plugin SQL internamente. No se habilita shell ni filesystem plugin global. Los comandos específicos del backend todavía deben someterse a pruebas de autorización IPC y revisión de sus entradas.
+- La ruta de lectura/escritura se selecciona en Rust mediante diálogo del sistema; no es un parámetro de la webview. Límite de importación 20 MiB y exportación general 50 MiB. Se rechazan enlaces simbólicos directos y archivos no regulares.
+- Escritura mediante temporal exclusivo, permisos 0600 en Unix, sincronización del contenido y rename; no sustituye una auditoría completa de carreras de rutas, durabilidad ante apagado ni permisos de directorios.
+- Validación del contenedor `.trama`, límite comprimido de 20 MiB, límite descomprimido de 50 MiB y rechazo de rutas absolutas, separadores Windows y `..`; límites de entradas y validación estructural en importación. La validación integral de ZIP y fuzzing siguen pendientes.
 - SQL con migración versionada y consultas parametrizadas.
 - Fixtures ficticios reproducibles.
 - Auditoría de licencias antes de release.
@@ -24,3 +24,5 @@ No está implementado el cifrado interno de contenido sensible ni una clave maes
 5. Auditar capabilities, permisos, exportación y logs para no filtrar contenido.
 
 No se debe desactivar Gatekeeper, SIP, FileVault, CSP ni el firewall para ejecutar TRAMA.
+
+El diseño propuesto para cifrado y recuperación se encuentra en [THREAT-MODEL.md](THREAT-MODEL.md). No se ha habilitado cifrado ni migración de datos reales.

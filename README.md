@@ -23,4 +23,14 @@ AGPL-3.0-only. See LICENSE and THIRD_PARTY_NOTICES.md. Third-party components re
 
 ## Verified baseline
 
-On Apple Silicon, Node 24.19.0 and pnpm 11.24.0: 9/9 frontend/domain tests passed and the Vite production build succeeded. Native Tauri packaging and GUI behavior have not been revalidated in this public snapshot.
+On Apple Silicon, Node 24.19.0 and pnpm 11.24.0: 32 frontend/domain tests and 13 Rust tests passed; Vite production build succeeded. An isolated Chromium smoke test verified edit, immediate close, recent list, reload and reopen. The native ARM64 debug executable builds successfully. Native GUI dialogs, packaging, multi-window behavior, and sensitive-data encryption still require validation. This remains an alpha release.
+
+### Browser smoke test
+
+Run after dependency installation, with a compatible Chromium/Chrome executable available:
+
+```sh
+CHROME_PATH=/path/to/chrome node scripts/smoke-web.mjs
+```
+
+The script creates an isolated browser profile and serves the app on loopback; it uses synthetic data only.

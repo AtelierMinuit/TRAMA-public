@@ -1,6 +1,4 @@
 import { svgToPngBlob } from "schematex/export";
-import { jsPDF } from "jspdf";
-import { svg2pdf } from "svg2pdf.js";
 import { Category, Ecomap, EnergyFlow, RelationshipType, isExtendedRelationship } from "../domain/model";
 import { renderSchemaTex } from "../adapters/schematex";
 
@@ -57,7 +55,8 @@ export async function exportEcomap(
   return pdfFromSvg(svg);
 }
 
-function pdfFromSvg(svg: string): Promise<Uint8Array> {
+async function pdfFromSvg(svg: string): Promise<Uint8Array> {
+  const [{ jsPDF }, { svg2pdf }] = await Promise.all([import("jspdf"), import("svg2pdf.js")]);
   const parsed = new DOMParser().parseFromString(svg, "image/svg+xml");
   const root = parsed.documentElement;
   if (root.tagName.toLowerCase() !== "svg") throw new Error("El SVG no pudo prepararse para PDF.");

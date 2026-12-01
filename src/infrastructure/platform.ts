@@ -4,14 +4,15 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export async function readFileBytes(path: string): Promise<Uint8Array> {
-  const value = await invoke<unknown>("read_file_bytes", { path });
-  if (!Array.isArray(value) || value.some((item) => typeof item !== "number")) {
+export async function pickTramaFile(): Promise<Uint8Array | null> {
+  const value = await invoke<unknown>("pick_trama_file");
+  if (value === null) return null;
+  if (!Array.isArray(value) || value.some(item => !Number.isInteger(item) || item < 0 || item > 255)) {
     throw new Error("La aplicación recibió un archivo inválido desde el selector nativo.");
   }
-  return new Uint8Array(value as number[]);
+  return new Uint8Array(value);
 }
 
-export async function writeFileBytes(path: string, bytes: Uint8Array): Promise<void> {
-  await invoke("write_file_bytes", { path, data: Array.from(bytes) });
+export async function saveExportFile(filename: string, extension: "trama" | "svg" | "png" | "pdf", bytes: Uint8Array): Promise<string | null> {
+  return invoke<string | null>("save_export_file", { filename, extension, data: Array.from(bytes) });
 }

@@ -1,70 +1,9 @@
-use std::fs;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
-
+mod workspace;
+mod persistence;
+mod file_access;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::Emitter;
 use tauri_plugin_sql::{Migration, MigrationKind};
-
-const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
-
-fn validated_path(raw: &str, write: bool) -> Result<PathBuf, String> {
-    let path = PathBuf::from(raw);
-    if !path.is_absolute() {
-        return Err("TRAMA solo acepta rutas absolutas seleccionadas mediante un diálogo nativo.".to_string());
-    }
-    if path.components().any(|component| matches!(component, std::path::Component::ParentDir)) {
-        return Err("La ruta contiene un segmento no permitido.".to_string());
-    }
-    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or_default().to_ascii_lowercase();
-    if write {
-        if !matches!(extension.as_str(), "trama" | "svg" | "png" | "pdf") {
-            return Err("TRAMA solo puede escribir archivos .trama, .svg, .png o .pdf.".to_string());
-        }
-        let parent = path.parent().ok_or_else(|| "La ruta no tiene carpeta de destino.".to_string())?;
-        if !parent.is_dir() {
-            return Err("La carpeta de destino no existe.".to_string());
-        }
-    } else {
-        if extension != "trama" {
-            return Err("TRAMA solo puede abrir archivos .trama desde el diálogo nativo.".to_string());
-        }
-        if !path.is_file() {
-            return Err("El archivo seleccionado no existe.".to_string());
-        }
-    }
-    Ok(path)
-}
-
-#[tauri::command]
-fn read_file_bytes(path: String) -> Result<Vec<u8>, String> {
-    let path = validated_path(&path, false)?;
-    let metadata = fs::metadata(&path).map_err(|error| format!("No se pudo inspeccionar el archivo: {error}"))?;
-    if metadata.len() > MAX_FILE_BYTES {
-        return Err("El archivo supera el límite de 50 MiB.".to_string());
-    }
-    fs::read(path).map_err(|error| format!("No se pudo leer el archivo: {error}"))
-}
-
-#[tauri::command]
-fn write_file_bytes(path: String, data: Vec<u8>) -> Result<(), String> {
-    let path = validated_path(&path, true)?;
-    if data.len() as u64 > MAX_FILE_BYTES {
-        return Err("La exportación supera el límite de 50 MiB.".to_string());
-    }
-    let parent = path.parent().ok_or_else(|| "La ruta no tiene carpeta de destino.".to_string())?;
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| "El reloj del sistema no es válido.".to_string())?
-        .as_nanos();
-    let temporary = parent.join(format!(".trama-write-{}-{nonce}.tmp", std::process::id()));
-    fs::write(&temporary, data).map_err(|error| format!("No se pudo escribir el archivo temporal: {error}"))?;
-    if let Err(error) = fs::rename(&temporary, &path) {
-        let _ = fs::remove_file(&temporary);
-        return Err(format!("No se pudo confirmar la escritura: {error}"));
-    }
-    Ok(())
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -142,7 +81,7 @@ pub fn run() {
             };
             let _ = app.emit("trama://menu", action);
         })
-        .invoke_handler(tauri::generate_handler![read_file_bytes, write_file_bytes])
+        .invoke_handler(tauri::generate_handler![file_access::pick_trama_file, file_access::save_export_file, persistence::persist_bundle, workspace::load_workspace, workspace::initialize_workspace, workspace::save_categories, workspace::save_template])
         .run(tauri::generate_context!())
         .expect("error while running TRAMA");
 }

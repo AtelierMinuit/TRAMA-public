@@ -11,8 +11,6 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
-  open as openNative,
-  save as saveNative,
   confirm as confirmNative,
 } from "@tauri-apps/plugin-dialog";
 import "./App.css";
@@ -24,7 +22,7 @@ import { Editor } from "./screens/Editor/Editor";
 import type { ViewportController } from "schematex/interactive";
 import { NewDocumentModal, ConnectionModal, ExportModal, SnapshotsModal, CompareModal } from "./modals/Modals";
 import { toSchemaTexDsl } from "./adapters/schematex";
-import { useDocumentContext } from "./context/DocumentContext";
+import { useDocumentContext, repository } from "./context/DocumentContext";
 import {
   Category,
   CenterRepresentation,
@@ -40,17 +38,16 @@ import {
   nowIso,
   } from "./domain/model";
 import type { } from "./domain/model";
-import { LocalRepository } from "./infrastructure/repository";
+import { documentFromState, documentFromTemplate } from "./domain/defaults";
 import { deserializePortable, serializePortable } from "./infrastructure/portable";
 import { exportEcomap, type ExportFormat } from "./infrastructure/exporter";
-import { isTauriRuntime, readFileBytes, writeFileBytes } from "./infrastructure/platform";
+import { isTauriRuntime, pickTramaFile, saveExportFile } from "./infrastructure/platform";
 import { compareStates, type EcomapDiff } from "./domain/compare";
 import { t, type Language } from "./i18n";
 
 import { 
   Screen, ThemeMode, Modal, } from "./shared";
 
-const repository = new LocalRepository();
 
 // ─── Utilities ──────────────────────────────────────────────────────────────
 
@@ -61,53 +58,6 @@ function clone<T>(value: T): T { return structuredClone(value); }
 function isDarkPreferred(): boolean {
   return typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
-}
-
-function documentFromTemplate(template: Template, workspaceId: string): Ecomap {
-  const document = createEmptyDocument(workspaceId, template.name, template.state.center.representation);
-  const centerId = document.center.id;
-  const systemIdMap = new Map<string, string>();
-  document.center = {
-    ...clone(template.state.center),
-    id: centerId,
-    ecomapId: document.id,
-    createdAt: document.createdAt,
-    updatedAt: document.updatedAt,
-  };
-  document.systems = template.state.systems.map((source, index) => {
-    const targetId = createId();
-    systemIdMap.set(source.id, targetId);
-    return {
-      ...clone(source),
-      id: targetId,
-      ecomapId: document.id,
-      orderIndex: index,
-      createdAt: document.createdAt,
-      updatedAt: document.updatedAt,
-    };
-  });
-  document.connections = template.state.connections.map((source) => ({
-    ...clone(source),
-    id: createId(),
-    ecomapId: document.id,
-    sourceNodeId: source.sourceNodeId === template.state.center.id
-      ? centerId
-      : systemIdMap.get(source.sourceNodeId) ?? source.sourceNodeId,
-    targetNodeId: source.targetNodeId === template.state.center.id
-      ? centerId
-      : systemIdMap.get(source.targetNodeId) ?? source.targetNodeId,
-    createdAt: document.createdAt,
-    updatedAt: document.updatedAt,
-  }));
-  document.notes = clone(template.state.notes).map((note) => ({
-    ...note,
-    id: createId(),
-    ecomapId: document.id,
-    targetId: note.targetId === template.state.center.id
-      ? centerId
-      : systemIdMap.get(note.targetId) ?? note.targetId,
-  }));
-  return document;
 }
 
 function normalizeImportedDocument(
@@ -193,7 +143,7 @@ export function AppContent() {
     undo, redo, commitDocument,
     resetHistory, loading, error,
     deleteSelected, 
-    setPast, setFuture, saveState, setSaveState, autoOrganize,
+    setPast, setFuture, saveState, setSaveState, autoOrganize, saveCurrent: persistCurrent,
     
   } = useDocumentContext();
 
@@ -271,29 +221,35 @@ export function AppContent() {
     }
   }, []);
 
-  const openDocument = useCallback((next: Ecomap) => {
+  const openDocument = useCallback(async (next: Ecomap) => {
+    if (document?.id === next.id) { setScreen("editor"); setModal(null); return; }
+    if (!(await persistCurrent(true))) {
+      setToast("No se pudo guardar la revisión actual. El documento sigue abierto.");
+      return;
+    }
     resetHistory(next);
     setSaveState("saved");
     setScreen("editor");
     setModal(null);
-  }, [resetHistory, setSaveState]);
+  }, [document, dirty, persistCurrent, resetHistory, setSaveState]);
 
   const createDocument = useCallback(
-    (template?: Template) => {
+    async (template?: Template) => {
       if (!repoState) return;
       const next = template
         ? documentFromTemplate(template, repoState.workspace.id)
         : createEmptyDocument(repoState.workspace.id, newTitle || "Ecomapa sin título", newRepresentation);
       if (!template) next.title = newTitle || "Ecomapa sin título";
-      setRepoState((state) =>
-        state ? { ...state, ecomaps: [next, ...state.ecomaps] } : state,
-      );
-      void repository.saveDocument(next).catch((err: unknown) =>
-        setToast(err instanceof Error ? err.message : "No se pudo crear el documento en el almacenamiento local."),
-      );
-      openDocument(next);
+      try {
+        if (!(await persistCurrent(true))) throw new Error("Guarda primero los cambios actuales.");
+        await repository.importDocument(next, []);
+        setRepoState(state => state ? { ...state, ecomaps: [next, ...state.ecomaps] } : state);
+        await openDocument(next);
+      } catch (err) {
+        setToast(err instanceof Error ? err.message : "No se pudo crear el documento.");
+      }
     },
-    [newRepresentation, newTitle, openDocument, repoState],
+    [newRepresentation, newTitle, openDocument, repoState, dirty, persistCurrent],
   );
 
   const saveCategories = useCallback(
@@ -315,24 +271,8 @@ export function AppContent() {
   );
 
   const saveCurrent = useCallback(async () => {
-    if (!document) return;
-    setSaveState("saving");
-    try {
-      await repository.saveDocument(document);
-      setDirty(false);
-      setSaveState("saved");
-      setRepoState((state) =>
-        state
-          ? { ...state, ecomaps: [document, ...state.ecomaps.filter((item) => item.id !== document.id)] }
-          : state,
-      );
-    } catch (err: unknown) {
-      setSaveState("error");
-      setToast(err instanceof Error ? err.message : "Error al guardar el documento.");
-    }
-  }, [document]);
-
-  
+    if (!(await persistCurrent())) setToast("No se confirmó el guardado de la revisión actual.");
+  }, [persistCurrent]);
 
   const handleExport = useCallback(async () => {
     if (!document || !repoState) return;
@@ -350,14 +290,9 @@ export function AppContent() {
         effectiveDark ? "dark" : "light",
       );
       if (isTauriRuntime()) {
-        const path = await saveNative({
-          title: "Exportar ecomapa",
-          defaultPath: filename,
-          filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
-        });
-        if (!path) return;
-        await writeFileBytes(path, bytes);
-        setToast(`${t(language, "exported")}: ${path}`);
+        const saved = await saveExportFile(filename, extension, bytes);
+        if (!saved) return;
+        setToast(`${t(language, "exported")}: ${saved}`);
       } else {
         downloadBytes(bytes, filename, mime);
         setToast(`${t(language, "exported")}: ${filename}`);
@@ -374,14 +309,9 @@ export function AppContent() {
       const bytes = serializePortable(document, snapshots);
       const filename = `${slugify(document.title)}.trama`;
       if (isTauriRuntime()) {
-        const path = await saveNative({
-          title: "Guardar ecomapa TRAMA",
-          defaultPath: filename,
-          filters: [{ name: "Ecomapa TRAMA", extensions: ["trama"] }],
-        });
-        if (!path) return;
-        await writeFileBytes(path, bytes);
-        setToast(`${t(language, "saved")}: ${path}`);
+        const saved = await saveExportFile(filename, "trama", bytes);
+        if (!saved) return;
+        setToast(`${t(language, "saved")}: ${saved}`);
       } else {
         downloadBytes(bytes, filename, "application/zip");
       }
@@ -396,38 +326,38 @@ export function AppContent() {
       try {
         const imported = deserializePortable(bytes);
         const next = normalizeImportedDocument(imported.document, repoState.workspace.id, repoState.categories);
-        await repository.saveDocument(next);
-        for (const snapshot of imported.snapshots) {
-          await repository.saveSnapshot({ ...snapshot, ecomapId: next.id });
-        }
+        if (!(await persistCurrent(true))) throw new Error("Guarda primero los cambios actuales.");
+        const normalizedSnapshots = imported.snapshots.map(snapshot => ({
+          ...snapshot, ecomapId: next.id,
+          state: { ...snapshot.state, systems: snapshot.state.systems.map(system => ({
+            ...system, categoryId: repoState.categories.some(c => c.id === system.categoryId)
+              ? system.categoryId : (repoState.categories.find(c => c.key === "other") ?? repoState.categories[0])?.id ?? system.categoryId,
+          })) },
+        }));
+        await repository.importDocument(next, normalizedSnapshots);
         setRepoState((state) =>
           state
             ? {
                 ...state,
                 ecomaps: [next, ...state.ecomaps.filter((item) => item.id !== next.id)],
-                snapshots: [...imported.snapshots, ...state.snapshots],
+                snapshots: [...normalizedSnapshots, ...state.snapshots],
               }
             : state,
         );
-        openDocument(next);
+        await openDocument(next);
         setToast(t(language, "imported"));
       } catch (err: unknown) {
         setToast(err instanceof Error ? err.message : t(language, "invalidFile"));
       }
     },
-    [language, openDocument, repoState],
+    [language, openDocument, repoState, dirty, persistCurrent],
   );
 
   const handleOpen = useCallback(async () => {
     if (isTauriRuntime()) {
       try {
-        const path = await openNative({
-          title: "Abrir ecomapa TRAMA",
-          multiple: false,
-          directory: false,
-          filters: [{ name: "Ecomapa TRAMA", extensions: ["trama"] }],
-        });
-        if (typeof path === "string") await importBytes(await readFileBytes(path));
+        const bytes = await pickTramaFile();
+        if (bytes !== null) await importBytes(bytes);
       } catch (err: unknown) {
         setToast(err instanceof Error ? err.message : "No se pudo abrir el archivo.");
       }
@@ -500,8 +430,6 @@ export function AppContent() {
       };
       await repository.saveSnapshot(automatic);
       const state = clone(snapshot.state);
-      setPast((items: Ecomap[]) => [...items, clone(document)].slice(-60));
-      setFuture([]);
       commitDocument((current) => ({ ...current, ...state, updatedAt: nowIso() }));
       setRepoState((current) =>
         current ? { ...current, snapshots: [automatic, ...current.snapshots] } : current,
@@ -515,50 +443,17 @@ export function AppContent() {
   const duplicateSnapshot = useCallback(
     async (snapshot: Snapshot) => {
       if (!repoState) return;
-      const next = createEmptyDocument(
-        repoState.workspace.id,
-        `${document?.title ?? "Ecomapa"} · ${snapshot.name}`,
-        snapshot.state.center.representation,
-      );
-      next.center = {
-        ...clone(snapshot.state.center),
-        id: next.center.id,
-        ecomapId: next.id,
-        createdAt: next.createdAt,
-        updatedAt: next.updatedAt,
-      };
-      const idMap = new Map<string, string>();
-      next.systems = snapshot.state.systems.map((system, index) => {
-        const id = createId();
-        idMap.set(system.id, id);
-        return {
-          ...clone(system),
-          id,
-          ecomapId: next.id,
-          orderIndex: index,
-          createdAt: next.createdAt,
-          updatedAt: next.updatedAt,
-        };
-      });
-      next.connections = snapshot.state.connections.map((connection) => ({
-        ...clone(connection),
-        id: createId(),
-        ecomapId: next.id,
-        sourceNodeId: connection.sourceNodeId === snapshot.state.center.id
-          ? next.center.id
-          : idMap.get(connection.sourceNodeId) ?? connection.sourceNodeId,
-        targetNodeId: connection.targetNodeId === snapshot.state.center.id
-          ? next.center.id
-          : idMap.get(connection.targetNodeId) ?? connection.targetNodeId,
-        createdAt: next.createdAt,
-        updatedAt: next.updatedAt,
-      }));
-      next.notes = clone(snapshot.state.notes).map((note) => ({ ...note, id: createId(), ecomapId: next.id }));
-      await repository.saveDocument(next);
-      setRepoState((state) => state ? { ...state, ecomaps: [next, ...state.ecomaps] } : state);
-      openDocument(next);
+      try {
+        if (!(await persistCurrent(true))) throw new Error("Guarda primero los cambios actuales.");
+        const next = documentFromState(snapshot.state, repoState.workspace.id, `${document?.title ?? "Ecomapa"} · ${snapshot.name}`);
+        await repository.importDocument(next, []);
+        setRepoState(state => state ? { ...state, ecomaps: [next, ...state.ecomaps] } : state);
+        await openDocument(next);
+      } catch (err) {
+        setToast(err instanceof Error ? err.message : "No se pudo duplicar el snapshot.");
+      }
     },
-    [document?.title, openDocument, repoState],
+    [document?.title, openDocument, repoState, persistCurrent],
   );
 
   const openConnectionModal = useCallback(() => {
@@ -574,21 +469,16 @@ export function AppContent() {
   }, [document]);
 
   const closeEditor = useCallback(async () => {
-    if (
-      dirty &&
-      !(await askConfirmation(
-        language === "es"
-          ? "Hay cambios sin guardar. ¿Cerrar de todos modos?"
-          : "There are unsaved changes. Close anyway?",
-      ))
-    ) return;
+    if (!(await persistCurrent(true))) {
+      setToast("No se pudo guardar la revisión actual. El documento sigue abierto.");
+      return;
+    }
     setScreen("dashboard");
-    setDocument(null);
+    resetHistory(null);
     setSelection(null);
     setModal(null);
-    setDirty(false);
     setSaveState("saved");
-  }, [dirty, language]);
+  }, [dirty, persistCurrent, resetHistory]);
 
   const handleAutoOrganize = useCallback(() => {
     autoOrganize();

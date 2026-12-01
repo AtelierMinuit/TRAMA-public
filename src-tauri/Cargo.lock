@@ -4437,8 +4437,10 @@ dependencies = [
 name = "trama"
 version = "0.1.0-alpha.6"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
+ "sqlx",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
