@@ -1,3 +1,4 @@
+mod workspace;
 mod persistence;
 mod file_access;
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
@@ -80,7 +81,7 @@ pub fn run() {
             };
             let _ = app.emit("trama://menu", action);
         })
-        .invoke_handler(tauri::generate_handler![file_access::pick_trama_file, file_access::save_export_file, persistence::persist_bundle])
+        .invoke_handler(tauri::generate_handler![file_access::pick_trama_file, file_access::save_export_file, persistence::persist_bundle, workspace::load_workspace, workspace::initialize_workspace, workspace::save_categories, workspace::save_template])
         .run(tauri::generate_context!())
         .expect("error while running TRAMA");
 }

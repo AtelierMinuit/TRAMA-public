@@ -23,7 +23,7 @@ AGPL-3.0-only. See LICENSE and THIRD_PARTY_NOTICES.md. Third-party components re
 
 ## Verified baseline
 
-On Apple Silicon, Node 24.19.0 and pnpm 11.24.0: 30 frontend/domain tests and 7 Rust tests passed; Vite production build succeeded. An isolated Chromium smoke test verified edit, immediate close, recent list, reload and reopen. Native dialogs, packaging, multi-window behavior, and sensitive-data encryption still require validation. This remains an alpha release.
+On Apple Silicon, Node 24.19.0 and pnpm 11.24.0: 32 frontend/domain tests and 13 Rust tests passed; Vite production build succeeded. An isolated Chromium smoke test verified edit, immediate close, recent list, reload and reopen. The native ARM64 debug executable builds successfully. Native GUI dialogs, packaging, multi-window behavior, and sensitive-data encryption still require validation. This remains an alpha release.
 
 ### Browser smoke test
 

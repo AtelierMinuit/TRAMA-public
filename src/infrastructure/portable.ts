@@ -181,7 +181,7 @@ function entity(value: unknown, documentId?: string): Record<string, unknown> {
   for (const key of ["sourceDate", "sourceNote"]) if (item[key] !== undefined && typeof item[key] !== "string") throw new Error("Procedencia inválida.");
   return item;
 }
-function validateState(value: unknown, documentId: string): void {
+export function validateState(value: unknown, documentId: string): void {
   const state = requireRecord(value, "estado");
   if (!Array.isArray(state.systems) || !Array.isArray(state.connections) || !Array.isArray(state.notes)) throw new Error("Colecciones del ecomapa inválidas.");
   const center = entity(state.center, documentId);
@@ -222,14 +222,14 @@ function validateState(value: unknown, documentId: string): void {
     add(item);
   }
 }
-function parseEcomap(value: unknown): Ecomap {
+export function parseEcomap(value: unknown): Ecomap {
   const item = entity(value);
   strings(item, ["workspaceId", "title", "appVersion"]);
   if (!item.workspaceId || !Number.isInteger(item.schemaVersion) || Number(item.schemaVersion) < 1 || Number(item.schemaVersion) > TRAMA_SCHEMA_VERSION) throw new Error("Versión de ecomapa incompatible.");
   validateState(item, String(item.id));
   return item as unknown as Ecomap;
 }
-function parseSnapshot(value: unknown): Snapshot {
+export function parseSnapshot(value: unknown): Snapshot {
   const item = entity(value);
   strings(item, ["ecomapId", "snapshotAt", "name", "reason"]);
   validateState(item.state, String(item.ecomapId));

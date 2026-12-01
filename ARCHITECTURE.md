@@ -39,7 +39,7 @@ El mini-genograma embebido sigue siendo una abstracción `CenterRepresentation` 
 
 En Tauri se carga `sqlite:trama.db` en el directorio de configuración de la aplicación mediante el plugin SQL oficial. En el navegador de desarrollo se usa una caída local de `localStorage` para poder revisar la UI sin abrir Tauri; esa caída no sustituye SQLite en la app distribuida.
 
-Los comandos Rust `pick_trama_file` y `save_export_file` seleccionan la ruta mediante un diálogo nativo dentro de la propia operación. El frontend no suministra una ruta de destino. `persist_bundle` ejecuta una transacción de persistencia tipada con consultas parametrizadas. El plugin SQL conserva permisos para otras operaciones de repositorio; su reducción sigue pendiente.
+Los comandos Rust `pick_trama_file` y `save_export_file` seleccionan la ruta mediante un diálogo nativo dentro de la propia operación. El frontend no suministra una ruta de destino. `persist_bundle` ejecuta una transacción de persistencia con consultas parametrizadas y validaciones de estructura y referencias. El plugin SQL se conserva internamente para inicializar el pool y aplicar migraciones, sin capacidades SQL asignadas a la webview. Los comandos load_workspace, initialize_workspace, save_categories y save_template ofrecen operaciones específicas. Las lecturas utilizan una transacción consistente; la inicialización y las escrituras de categorías son atómicas. El repositorio TypeScript valida las estructuras recuperadas antes de mostrarlas.
 
 ## Extensiones futuras
 
