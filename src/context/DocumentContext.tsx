@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef, type ReactNode } from "react";
+import React, { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, type ReactNode } from "react";
 import { type Ecomap, type RepositoryState, type SystemNode, type Connection, type Category, type Template, type Snapshot, type CenterRepresentation, type RelationshipType, type EnergyFlow, createId, createSystemNode, createEmptyDocument, createConnection, cloneState, nowIso, withUpdatedTimestamp } from "../domain/model";
 import { LocalRepository } from "../infrastructure/repository";
 import { useEcomapHistory } from "../hooks/useEcomapHistory";
@@ -17,6 +17,7 @@ export interface DocumentContextType {
   future: Ecomap[];
   dirty: boolean;
   setDirty: React.Dispatch<React.SetStateAction<boolean>>;
+  saveCurrent: (onlyDirty?: boolean) => Promise<boolean>;
   saveState: SaveState;
   setSaveState: React.Dispatch<React.SetStateAction<SaveState>>;
   selection: Selection;
@@ -78,31 +79,39 @@ export function DocumentProvider({ children }: { children: ReactNode }) {
     return () => { active = false; };
   }, []);
 
-  // Autosave
+  // Only the exact revision acknowledged by storage can become clean.
+  const latest = useRef({ document, dirty });
+  useLayoutEffect(() => { latest.current = { document, dirty }; }, [document, dirty]);
+  const pending = useRef<{ document: Ecomap; promise: Promise<boolean> } | null>(null);
+  const saveCurrent = useCallback((onlyDirty = false): Promise<boolean> => {
+    const revision = latest.current.document;
+    if (!revision || (onlyDirty && !latest.current.dirty)) return Promise.resolve(true);
+    if (pending.current?.document === revision) return pending.current.promise;
+    setSaveState("saving");
+    const promise = repository.saveDocument(revision).then(() => {
+      setRepoState(state => state ? {
+        ...state, ecomaps: [revision, ...state.ecomaps.filter(item => item.id !== revision.id)],
+      } : state);
+      if (latest.current.document !== revision) return false;
+      setDirty(false);
+      setSaveState("saved");
+      return true;
+    }).catch(() => {
+      if (latest.current.document === revision) setSaveState("error");
+      return false;
+    }).finally(() => {
+      if (pending.current?.document === revision) pending.current = null;
+    });
+    pending.current = { document: revision, promise };
+    return promise;
+  }, [setDirty]);
+
   useEffect(() => {
     if (!dirty || !document) return;
-    let active = true;
     setSaveState("unsaved");
-    const timeout = window.setTimeout(() => {
-      setSaveState("saving");
-      repository.saveDocument(document)
-        .then(() => { 
-          if (active) {
-            setDirty(false);
-            setSaveState("saved"); 
-          }
-        })
-        .catch((err: unknown) => {
-          if (active) {
-            setSaveState("error");
-          }
-        });
-    }, 700);
-    return () => {
-      active = false;
-      window.clearTimeout(timeout);
-    };
-  }, [dirty, document]);
+    const timer = window.setTimeout(() => { void saveCurrent(); }, 700);
+    return () => window.clearTimeout(timer);
+  }, [dirty, document, saveCurrent]);
 
   const addSystem = useCallback((category: Category) => {
     if (!document) return;
@@ -121,11 +130,14 @@ export function DocumentProvider({ children }: { children: ReactNode }) {
         connections: current.connections.filter(
           (c) => c.sourceNodeId !== selection.id && c.targetNodeId !== selection.id,
         ),
+        notes: current.notes.filter(n => n.targetId !== selection.id &&
+          !current.connections.some(c => c.id === n.targetId && (c.sourceNodeId === selection.id || c.targetNodeId === selection.id))),
       }));
     } else {
       commitDocument((current) => ({
         ...current,
         connections: current.connections.filter((c) => c.id !== selection.id),
+        notes: current.notes.filter(n => n.targetId !== selection.id),
       }));
     }
     setSelection({ kind: "center", id: document.center.id });
@@ -173,6 +185,7 @@ export function DocumentProvider({ children }: { children: ReactNode }) {
     setFuture,
     dirty,
     setDirty,
+    saveCurrent,
     saveState,
     setSaveState,
     selection,

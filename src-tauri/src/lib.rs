@@ -1,3 +1,4 @@
+mod persistence;
 use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -142,7 +143,7 @@ pub fn run() {
             };
             let _ = app.emit("trama://menu", action);
         })
-        .invoke_handler(tauri::generate_handler![read_file_bytes, write_file_bytes])
+        .invoke_handler(tauri::generate_handler![read_file_bytes, write_file_bytes, persistence::persist_bundle])
         .run(tauri::generate_context!())
         .expect("error while running TRAMA");
 }

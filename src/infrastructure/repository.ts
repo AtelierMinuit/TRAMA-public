@@ -1,19 +1,18 @@
 import Database from "@tauri-apps/plugin-sql";
+import { invoke } from "@tauri-apps/api/core";
 import {
-  AuditEvent,
   Category,
   Center,
-  Connection,
   Ecomap,
-  Note,
   RepositoryState,
   Snapshot,
-  SystemNode,
   Template,
   Workspace,
 } from "../domain/model";
 import { createBuiltInTemplates, createDefaultCategories, documentFromTemplate } from "../domain/defaults";
 import { isTauriRuntime } from "./platform";
+import { SerialWriteQueue } from "./writeQueue";
+const writeQueue = new SerialWriteQueue();
 
 const BROWSER_STORAGE_KEY = "trama.local.state.v1";
 
@@ -45,7 +44,7 @@ let databasePromise: Promise<Database | null> | undefined;
 
 async function openDatabase(): Promise<Database | null> {
   if (!isTauriRuntime()) return null;
-  databasePromise ??= Database.load("sqlite:trama.db");
+  databasePromise ??= Database.load("sqlite:trama.db").catch((error) => { databasePromise = undefined; throw error; });
   return databasePromise;
 }
 
@@ -106,9 +105,9 @@ function rowsToSnapshots(rows: SnapshotRow[]): Snapshot[] {
 
 export class LocalRepository {
   async loadState(): Promise<RepositoryState> {
-    const browserState = getBrowserState();
     const db = await openDatabase();
     if (!db) {
+      const browserState = getBrowserState();
       if (browserState) return browserState;
       const workspace = createWorkspace();
       const categories = createDefaultCategories(workspace.id);
@@ -191,128 +190,71 @@ export class LocalRepository {
     return { workspace, categories, ecomaps, templates, snapshots: rowsToSnapshots(snapshotRows) };
   }
 
-  async saveDocument(document: Ecomap): Promise<void> {
-    const db = await openDatabase();
-    if (!db) {
+  saveDocument(document: Ecomap): Promise<void> {
+    return this.saveBundle(document, [], false);
+  }
+
+  importDocument(document: Ecomap, snapshots: Snapshot[]): Promise<void> {
+    return this.saveBundle(document, snapshots, true);
+  }
+
+  private saveBundle(document: Ecomap | null, snapshots: Snapshot[], createOnly: boolean): Promise<void> {
+    const captured = structuredClone({ document, snapshots });
+    return writeQueue.run(async () => {
+      const db = await openDatabase();
+      if (db) {
+        await invoke("persist_bundle", { ...captured, createOnly });
+        return;
+      }
       const state = getBrowserState();
       if (!state) throw new Error("El almacenamiento local no está inicializado.");
-      const ecomaps = state.ecomaps.filter((item) => item.id !== document.id);
-      setBrowserState({ ...state, ecomaps: [document, ...ecomaps].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) });
-      return;
-    }
-
-    await db.execute("BEGIN");
-    try {
-      await db.execute(
-        `INSERT INTO ecomaps (id, workspace_id, title, schema_version, app_version, document_json, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT(id) DO UPDATE SET title = excluded.title, schema_version = excluded.schema_version,
-         app_version = excluded.app_version, document_json = excluded.document_json, updated_at = excluded.updated_at`,
-        [document.id, document.workspaceId, document.title, document.schemaVersion, document.appVersion, JSON.stringify(document), document.createdAt, document.updatedAt],
-      );
-      await db.execute("DELETE FROM connections WHERE ecomap_id = $1", [document.id]);
-      await db.execute("DELETE FROM notes WHERE ecomap_id = $1", [document.id]);
-      await db.execute("DELETE FROM system_nodes WHERE ecomap_id = $1", [document.id]);
-      await db.execute("DELETE FROM centers WHERE ecomap_id = $1", [document.id]);
-      await this.persistCenter(db, document.center);
-      for (const node of document.systems) await this.persistSystem(db, node);
-      for (const connection of document.connections) await this.persistConnection(db, connection);
-      for (const note of document.notes) await this.persistNote(db, note);
-      await this.persistAudit(db, {
-        id: globalThis.crypto?.randomUUID?.() ?? `audit-${Date.now()}`,
-        workspaceId: document.workspaceId,
-        ecomapId: document.id,
-        eventType: "document_saved",
-        targetId: document.id,
-        payload: { systemCount: document.systems.length, connectionCount: document.connections.length },
-        createdAt: document.updatedAt,
-        updatedAt: document.updatedAt,
-      });
-      await db.execute("COMMIT");
-    } catch (saveError) {
-      await db.execute("ROLLBACK");
-      throw saveError;
-    }
-  }
-
-  async saveCategories(categories: Category[]): Promise<void> {
-    const db = await openDatabase();
-    if (!db) {
-      const state = getBrowserState();
-      if (state) setBrowserState({ ...state, categories });
-      return;
-    }
-    for (const category of categories) await this.persistCategory(db, category);
-  }
-
-  async saveSnapshot(snapshot: Snapshot): Promise<void> {
-    const db = await openDatabase();
-    if (!db) {
-      const state = getBrowserState();
-      if (state) setBrowserState({ ...state, snapshots: [snapshot, ...state.snapshots] });
-      return;
-    }
-    await db.execute(
-      `INSERT INTO snapshots (id, ecomap_id, snapshot_at, name, reason, state_json, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [snapshot.id, snapshot.ecomapId, snapshot.snapshotAt, snapshot.name, snapshot.reason, JSON.stringify(snapshot.state), snapshot.createdAt, snapshot.updatedAt],
-    );
-    await this.persistAudit(db, {
-      id: globalThis.crypto?.randomUUID?.() ?? `audit-${Date.now()}`,
-      workspaceId: (await this.workspaceId(db, snapshot.ecomapId)) ?? "",
-      ecomapId: snapshot.ecomapId,
-      eventType: "snapshot_created",
-      targetId: snapshot.id,
-      payload: { reason: snapshot.reason },
-      createdAt: snapshot.createdAt,
-      updatedAt: snapshot.updatedAt,
+      const doc = captured.document;
+      if (doc && (doc.workspaceId !== state.workspace.id || (createOnly && state.ecomaps.some(item => item.id === doc.id)))) {
+        throw new Error("Conflicto de identificador o espacio de trabajo.");
+      }
+      const ecomaps = doc
+        ? [doc, ...state.ecomaps.filter(item => item.id !== doc.id)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        : state.ecomaps;
+      const documentIds = new Set(ecomaps.map(item => item.id));
+      const snapshotIds = new Set(state.snapshots.map(item => item.id));
+      for (const snapshot of captured.snapshots) {
+        if (!documentIds.has(snapshot.ecomapId) || snapshotIds.has(snapshot.id) || (doc && snapshot.ecomapId !== doc.id)) {
+          throw new Error("Conflicto de snapshot.");
+        }
+        snapshotIds.add(snapshot.id);
+      }
+      setBrowserState({ ...state, ecomaps, snapshots: [...captured.snapshots, ...state.snapshots] });
     });
   }
 
+  async saveCategories(categories: Category[]): Promise<void> {
+    return writeQueue.run(async () => {
+      const db = await openDatabase();
+      if (!db) {
+        const state = getBrowserState();
+        if (!state) throw new Error("El almacenamiento local no está inicializado.");
+        setBrowserState({ ...state, categories });
+        return;
+      }
+      for (const category of categories) await this.persistCategory(db, category);
+    });
+  }
+
+  saveSnapshot(snapshot: Snapshot): Promise<void> {
+    return this.saveBundle(null, [snapshot], false);
+  }
+
   async saveTemplate(template: Template): Promise<void> {
-    const db = await openDatabase();
-    if (!db) {
-      const state = getBrowserState();
-      if (state) setBrowserState({ ...state, templates: [template, ...state.templates] });
-      return;
-    }
-    await this.persistTemplate(db, template);
-  }
-
-  private async workspaceId(db: Database, ecomapId: string): Promise<string | null> {
-    const rows = await db.select<Array<{ workspace_id: string }>>("SELECT workspace_id FROM ecomaps WHERE id = $1", [ecomapId]);
-    return rows[0]?.workspace_id ?? null;
-  }
-
-  private async persistCenter(db: Database, center: Center): Promise<void> {
-    await db.execute(
-      `INSERT INTO centers (id, ecomap_id, label, representation, description, notes, source_type, source_date, source_note, verification_status, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [center.id, center.ecomapId, center.label, center.representation, center.description, center.notes, center.sourceType ?? null, center.sourceDate ?? null, center.sourceNote ?? null, center.verificationStatus ?? null, center.createdAt, center.updatedAt],
-    );
-  }
-
-  private async persistSystem(db: Database, node: SystemNode): Promise<void> {
-    await db.execute(
-      `INSERT INTO system_nodes (id, ecomap_id, label, category_id, description, size, notes, order_index, position_json, source_type, source_date, source_note, verification_status, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
-      [node.id, node.ecomapId, node.label, node.categoryId, node.description, node.size, node.notes, node.orderIndex, node.position ? JSON.stringify(node.position) : null, node.sourceType ?? null, node.sourceDate ?? null, node.sourceNote ?? null, node.verificationStatus ?? null, node.createdAt, node.updatedAt],
-    );
-  }
-
-  private async persistConnection(db: Database, connection: Connection): Promise<void> {
-    await db.execute(
-      `INSERT INTO connections (id, ecomap_id, source_node_id, target_node_id, relationship_type, energy_flow, label, notes, source_type, source_date, source_note, verification_status, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-      [connection.id, connection.ecomapId, connection.sourceNodeId, connection.targetNodeId, connection.relationshipType, connection.energyFlow, connection.label, connection.notes, connection.sourceType ?? null, connection.sourceDate ?? null, connection.sourceNote ?? null, connection.verificationStatus ?? null, connection.createdAt, connection.updatedAt],
-    );
-  }
-
-  private async persistNote(db: Database, note: Note): Promise<void> {
-    await db.execute(
-      "INSERT INTO notes (id, ecomap_id, target_kind, target_id, content, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-      [note.id, note.ecomapId, note.targetKind, note.targetId, note.content, note.createdAt, note.updatedAt],
-    );
+    return writeQueue.run(async () => {
+      const db = await openDatabase();
+      if (!db) {
+        const state = getBrowserState();
+        if (!state) throw new Error("El almacenamiento local no está inicializado.");
+        setBrowserState({ ...state, templates: [template, ...state.templates] });
+        return;
+      }
+      await this.persistTemplate(db, template);
+    });
   }
 
   private async persistCategory(db: Database, category: Category): Promise<void> {
@@ -334,12 +276,7 @@ export class LocalRepository {
     );
   }
 
-  private async persistAudit(db: Database, event: AuditEvent): Promise<void> {
-    await db.execute(
-      "INSERT INTO audit_events (id, workspace_id, ecomap_id, event_type, target_id, payload_json, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-      [event.id, event.workspaceId, event.ecomapId ?? null, event.eventType, event.targetId ?? null, JSON.stringify(event.payload), event.createdAt, event.updatedAt],
-    );
-  }
+
 }
 
 export function isRecord(value: unknown): value is JsonRecord {
