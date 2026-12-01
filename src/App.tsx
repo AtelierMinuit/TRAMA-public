@@ -11,8 +11,6 @@ import {
 } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
-  open as openNative,
-  save as saveNative,
   confirm as confirmNative,
 } from "@tauri-apps/plugin-dialog";
 import "./App.css";
@@ -42,7 +40,7 @@ import {
 import type { } from "./domain/model";
 import { deserializePortable, serializePortable } from "./infrastructure/portable";
 import { exportEcomap, type ExportFormat } from "./infrastructure/exporter";
-import { isTauriRuntime, readFileBytes, writeFileBytes } from "./infrastructure/platform";
+import { isTauriRuntime, pickTramaFile, saveExportFile } from "./infrastructure/platform";
 import { compareStates, type EcomapDiff } from "./domain/compare";
 import { t, type Language } from "./i18n";
 
@@ -338,14 +336,9 @@ export function AppContent() {
         effectiveDark ? "dark" : "light",
       );
       if (isTauriRuntime()) {
-        const path = await saveNative({
-          title: "Exportar ecomapa",
-          defaultPath: filename,
-          filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
-        });
-        if (!path) return;
-        await writeFileBytes(path, bytes);
-        setToast(`${t(language, "exported")}: ${path}`);
+        const saved = await saveExportFile(filename, extension, bytes);
+        if (!saved) return;
+        setToast(`${t(language, "exported")}: ${saved}`);
       } else {
         downloadBytes(bytes, filename, mime);
         setToast(`${t(language, "exported")}: ${filename}`);
@@ -362,14 +355,9 @@ export function AppContent() {
       const bytes = serializePortable(document, snapshots);
       const filename = `${slugify(document.title)}.trama`;
       if (isTauriRuntime()) {
-        const path = await saveNative({
-          title: "Guardar ecomapa TRAMA",
-          defaultPath: filename,
-          filters: [{ name: "Ecomapa TRAMA", extensions: ["trama"] }],
-        });
-        if (!path) return;
-        await writeFileBytes(path, bytes);
-        setToast(`${t(language, "saved")}: ${path}`);
+        const saved = await saveExportFile(filename, "trama", bytes);
+        if (!saved) return;
+        setToast(`${t(language, "saved")}: ${saved}`);
       } else {
         downloadBytes(bytes, filename, "application/zip");
       }
@@ -414,13 +402,8 @@ export function AppContent() {
   const handleOpen = useCallback(async () => {
     if (isTauriRuntime()) {
       try {
-        const path = await openNative({
-          title: "Abrir ecomapa TRAMA",
-          multiple: false,
-          directory: false,
-          filters: [{ name: "Ecomapa TRAMA", extensions: ["trama"] }],
-        });
-        if (typeof path === "string") await importBytes(await readFileBytes(path));
+        const bytes = await pickTramaFile();
+        if (bytes !== null) await importBytes(bytes);
       } catch (err: unknown) {
         setToast(err instanceof Error ? err.message : "No se pudo abrir el archivo.");
       }

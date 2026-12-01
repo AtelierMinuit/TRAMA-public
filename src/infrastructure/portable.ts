@@ -38,10 +38,21 @@ export function serializePortable(document: Ecomap, snapshots: Snapshot[] = []):
     "manifest.json": strToU8(JSON.stringify(manifest, null, 2)),
     "ecomap.json": strToU8(JSON.stringify(document, null, 2)),
   };
+  if (snapshots.length + 2 > MAX_ENTRIES) throw new Error("Demasiadas entradas para el formato .trama.");
+  let expanded = files["manifest.json"].byteLength + files["ecomap.json"].byteLength;
+  if (expanded > MAX_UNCOMPRESSED_BYTES) throw new Error("El contenido supera el límite de exportación.");
   for (const snapshot of snapshots) {
-    files[`snapshots/${snapshot.id}.json`] = strToU8(JSON.stringify(snapshot, null, 2));
+    const path = `snapshots/${snapshot.id}.json`;
+    validateArchivePath(path);
+    if (Object.prototype.hasOwnProperty.call(files, path)) throw new Error("Identificador de snapshot duplicado.");
+    const entry = strToU8(JSON.stringify(snapshot, null, 2));
+    expanded += entry.byteLength;
+    if (expanded > MAX_UNCOMPRESSED_BYTES) throw new Error("El contenido supera el límite de exportación.");
+    files[path] = entry;
   }
-  return zipSync(files, { level: 6 });
+  const bytes = zipSync(files, { level: 6 });
+  if (bytes.byteLength > MAX_PACKAGE_BYTES) throw new Error("El contenedor supera el límite de exportación.");
+  return bytes;
 }
 
 export function deserializePortable(bytes: Uint8Array): PortableImport {

@@ -3,10 +3,10 @@
 ## Medidas implementadas
 
 - CSP explícita sin `connect-src` remoto.
-- Capabilities Tauri mínimas para core, Dialog y SQL; no se habilita shell ni filesystem plugin global.
-- Lectura/escritura Rust limitada a rutas absolutas seleccionadas, extensiones esperadas y 50 MiB.
-- Escritura por archivo temporal y rename.
-- Validación del contenedor `.trama`, límite comprimido de 20 MiB, límite descomprimido de 50 MiB y rechazo de rutas absolutas, separadores Windows y `..`.
+- Capabilities Tauri para core, mensajes Dialog y SQL; no se habilita shell ni filesystem plugin global. La capacidad SQL de ejecución todavía requiere revisión de mínimo privilegio.
+- La ruta de lectura/escritura se selecciona en Rust mediante diálogo del sistema; no es un parámetro de la webview. Límite de importación 20 MiB y exportación general 50 MiB. Se rechazan enlaces simbólicos directos y archivos no regulares.
+- Escritura mediante temporal exclusivo, permisos 0600 en Unix, sincronización del contenido y rename; no sustituye una auditoría completa de carreras de rutas, durabilidad ante apagado ni permisos de directorios.
+- Validación del contenedor `.trama`, límite comprimido de 20 MiB, límite descomprimido de 50 MiB y rechazo de rutas absolutas, separadores Windows y `..`; límites de entradas y validación estructural en importación. La validación integral de ZIP y fuzzing siguen pendientes.
 - SQL con migración versionada y consultas parametrizadas.
 - Fixtures ficticios reproducibles.
 - Auditoría de licencias antes de release.

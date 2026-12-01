@@ -22,8 +22,8 @@ La UI no usa el DSL como base de datos. `src/domain/` contiene las entidades y r
 - React 19 + TypeScript estricto es la UI. Los textos pasan por `src/i18n/`.
 - Rust registra una migración SQLite, comandos acotados de lectura/escritura y menú nativo.
 - SQLite guarda el documento JSON completo para recuperación fiel y tablas normalizadas para entidades importantes, auditoría y consultas futuras.
-- Las escrituras de documento SQLite se envuelven en `BEGIN/COMMIT/ROLLBACK`.
-- El guardado automático usa debounce de 700 ms y solo muestra `Guardado` después de completar la promesa de persistencia.
+- Las escrituras de documentos, snapshots asociados y auditoría utilizan una transacción SQLx nativa en una única conexión. Las operaciones de la instancia web se serializan en una cola compartida.
+- El guardado automático usa debounce de 700 ms y solo marca como guardada la revisión confirmada por persistencia.
 - El `.trama` se valida en tamaño, estructura, versión y rutas antes de importar.
 - El SVG de SchemaTex es una proyección derivada; los metadatos profesionales viven en SQLite/JSON, no en atributos privados inyectados en el SVG.
 
@@ -39,7 +39,7 @@ El mini-genograma embebido sigue siendo una abstracción `CenterRepresentation` 
 
 En Tauri se carga `sqlite:trama.db` en el directorio de configuración de la aplicación mediante el plugin SQL oficial. En el navegador de desarrollo se usa una caída local de `localStorage` para poder revisar la UI sin abrir Tauri; esa caída no sustituye SQLite en la app distribuida.
 
-Los únicos comandos Rust expuestos son `read_file_bytes` y `write_file_bytes`, con rutas absolutas, extensiones permitidas, límites de tamaño y escritura temporal atómica. Los diálogos de apertura/guardado son los del plugin Dialog.
+Los comandos Rust `pick_trama_file` y `save_export_file` seleccionan la ruta mediante un diálogo nativo dentro de la propia operación. El frontend no suministra una ruta de destino. `persist_bundle` ejecuta una transacción de persistencia tipada con consultas parametrizadas. El plugin SQL conserva permisos para otras operaciones de repositorio; su reducción sigue pendiente.
 
 ## Extensiones futuras
 

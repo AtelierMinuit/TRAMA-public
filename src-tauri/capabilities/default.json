@@ -5,7 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "dialog:default",
+    "dialog:allow-message",
     "sql:default",
     "sql:allow-execute"
   ]

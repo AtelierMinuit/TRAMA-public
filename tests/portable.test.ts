@@ -87,3 +87,24 @@ describe("regresiones de validación portable", () => {
     expect(() => deserializePortable(bytes.subarray(0, Math.floor(bytes.length / 2)))).toThrow();
   });
 });
+
+describe("límites de exportación portable", () => {
+  it("rechaza snapshots duplicados en vez de sobrescribirlos", () => {
+    const { document } = createFictitiousFixture();
+    const snapshot = {
+      id: "duplicate", ecomapId: document.id, snapshotAt: document.createdAt,
+      name: "Ficticio", reason: "", createdAt: document.createdAt, updatedAt: document.updatedAt,
+      state: { center: document.center, systems: document.systems, connections: document.connections, notes: document.notes },
+    };
+    expect(() => serializePortable(document, [snapshot, snapshot])).toThrow(/duplicado/);
+  });
+  it("rechaza exportaciones con un número excesivo de entradas", () => {
+    const { document } = createFictitiousFixture();
+    const snapshot = {
+      id: "fixture", ecomapId: document.id, snapshotAt: document.createdAt,
+      name: "Ficticio", reason: "", createdAt: document.createdAt, updatedAt: document.updatedAt,
+      state: { center: document.center, systems: [], connections: [], notes: [] },
+    };
+    expect(() => serializePortable(document, Array.from({length: 1023}, (_, i) => ({...snapshot, id: String(i)})))).toThrow(/Demasiadas entradas/);
+  });
+});
