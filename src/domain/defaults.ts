@@ -202,46 +202,50 @@ export function createBuiltInTemplates(workspaceId: string, categories: Category
   }));
 }
 
-export function documentFromTemplate(template: Template, workspaceId: string): Ecomap {
-  const document = createEmptyDocument(workspaceId, template.name, template.state.center.representation);
-  const centerId = document.center.id;
-  const systemIdMap = new Map<string, string>();
-  document.center = {
-    ...structuredClone(template.state.center),
-    id: centerId,
-    ecomapId: document.id,
-    createdAt: document.createdAt,
-    updatedAt: document.updatedAt,
+/** Duplicate a state without retaining references to its original entities. */
+export function documentFromState(state: EcomapState, workspaceId: string, title: string): Ecomap {
+  const document = createEmptyDocument(workspaceId, title, state.center.representation);
+  const sourceDocumentId = state.center.ecomapId;
+  const systemIds = new Map<string, string>();
+  const connectionIds = new Map<string, string>();
+  const requireId = (ids: Map<string, string>, id: string): string => {
+    const mapped = ids.get(id);
+    if (!mapped) throw new Error("El estado contiene una referencia inexistente.");
+    return mapped;
   };
-  document.systems = template.state.systems.map((source, index) => {
-    const targetId = createId();
-    systemIdMap.set(source.id, targetId);
-    return {
-      ...structuredClone(source),
-      id: targetId,
-      ecomapId: document.id,
-      orderIndex: index,
-      createdAt: document.createdAt,
-      updatedAt: document.updatedAt,
-    };
+  const mapNode = (id: string) => id === state.center.id ? document.center.id : requireId(systemIds, id);
+  const entity = () => ({ id: createId(), ecomapId: document.id, createdAt: document.createdAt, updatedAt: document.updatedAt });
+  document.center = { ...structuredClone(state.center), ...entity(), id: document.center.id };
+  document.systems = state.systems.map((source, index) => {
+    if (systemIds.has(source.id)) throw new Error("Identificador de sistema duplicado.");
+    const target = { ...structuredClone(source), ...entity(), orderIndex: index };
+    systemIds.set(source.id, target.id);
+    return target;
   });
-  document.connections = template.state.connections.map((source) => {
-    const sourceId = source.sourceNodeId === template.state.center.id
-      ? centerId
-      : systemIdMap.get(source.sourceNodeId) ?? centerId;
-    const targetId = source.targetNodeId === template.state.center.id
-      ? centerId
-      : systemIdMap.get(source.targetNodeId) ?? centerId;
-    return {
-      ...structuredClone(source),
-      id: createId(),
-      ecomapId: document.id,
-      sourceNodeId: sourceId,
-      targetNodeId: targetId,
-      createdAt: document.createdAt,
-      updatedAt: document.updatedAt,
-    };
+  document.connections = state.connections.map(source => {
+    if (connectionIds.has(source.id)) throw new Error("Identificador de vínculo duplicado.");
+    const target = { ...structuredClone(source), ...entity(), sourceNodeId: mapNode(source.sourceNodeId), targetNodeId: mapNode(source.targetNodeId) };
+    connectionIds.set(source.id, target.id);
+    return target;
+  });
+  document.notes = state.notes.map(source => {
+    let targetId: string;
+    switch (source.targetKind) {
+      case "ecomap":
+        if (source.targetId !== sourceDocumentId) throw new Error("Referencia de documento inválida.");
+        targetId = document.id; break;
+      case "center":
+        if (source.targetId !== state.center.id) throw new Error("Referencia de centro inválida.");
+        targetId = document.center.id; break;
+      case "system": targetId = requireId(systemIds, source.targetId); break;
+      case "connection": targetId = requireId(connectionIds, source.targetId); break;
+      default: throw new Error("Tipo de nota inválido.");
+    }
+    return { ...structuredClone(source), ...entity(), targetId };
   });
   return document;
 }
 
+export function documentFromTemplate(template: Template, workspaceId: string): Ecomap {
+  return documentFromState(template.state, workspaceId, template.name);
+}

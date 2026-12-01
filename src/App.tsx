@@ -38,6 +38,7 @@ import {
   nowIso,
   } from "./domain/model";
 import type { } from "./domain/model";
+import { documentFromState, documentFromTemplate } from "./domain/defaults";
 import { deserializePortable, serializePortable } from "./infrastructure/portable";
 import { exportEcomap, type ExportFormat } from "./infrastructure/exporter";
 import { isTauriRuntime, pickTramaFile, saveExportFile } from "./infrastructure/platform";
@@ -57,53 +58,6 @@ function clone<T>(value: T): T { return structuredClone(value); }
 function isDarkPreferred(): boolean {
   return typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-color-scheme: dark)").matches === true;
-}
-
-function documentFromTemplate(template: Template, workspaceId: string): Ecomap {
-  const document = createEmptyDocument(workspaceId, template.name, template.state.center.representation);
-  const centerId = document.center.id;
-  const systemIdMap = new Map<string, string>();
-  document.center = {
-    ...clone(template.state.center),
-    id: centerId,
-    ecomapId: document.id,
-    createdAt: document.createdAt,
-    updatedAt: document.updatedAt,
-  };
-  document.systems = template.state.systems.map((source, index) => {
-    const targetId = createId();
-    systemIdMap.set(source.id, targetId);
-    return {
-      ...clone(source),
-      id: targetId,
-      ecomapId: document.id,
-      orderIndex: index,
-      createdAt: document.createdAt,
-      updatedAt: document.updatedAt,
-    };
-  });
-  document.connections = template.state.connections.map((source) => ({
-    ...clone(source),
-    id: createId(),
-    ecomapId: document.id,
-    sourceNodeId: source.sourceNodeId === template.state.center.id
-      ? centerId
-      : systemIdMap.get(source.sourceNodeId) ?? source.sourceNodeId,
-    targetNodeId: source.targetNodeId === template.state.center.id
-      ? centerId
-      : systemIdMap.get(source.targetNodeId) ?? source.targetNodeId,
-    createdAt: document.createdAt,
-    updatedAt: document.updatedAt,
-  }));
-  document.notes = clone(template.state.notes).map((note) => ({
-    ...note,
-    id: createId(),
-    ecomapId: document.id,
-    targetId: note.targetId === template.state.center.id
-      ? centerId
-      : systemIdMap.get(note.targetId) ?? note.targetId,
-  }));
-  return document;
 }
 
 function normalizeImportedDocument(
@@ -489,50 +443,17 @@ export function AppContent() {
   const duplicateSnapshot = useCallback(
     async (snapshot: Snapshot) => {
       if (!repoState) return;
-      const next = createEmptyDocument(
-        repoState.workspace.id,
-        `${document?.title ?? "Ecomapa"} · ${snapshot.name}`,
-        snapshot.state.center.representation,
-      );
-      next.center = {
-        ...clone(snapshot.state.center),
-        id: next.center.id,
-        ecomapId: next.id,
-        createdAt: next.createdAt,
-        updatedAt: next.updatedAt,
-      };
-      const idMap = new Map<string, string>();
-      next.systems = snapshot.state.systems.map((system, index) => {
-        const id = createId();
-        idMap.set(system.id, id);
-        return {
-          ...clone(system),
-          id,
-          ecomapId: next.id,
-          orderIndex: index,
-          createdAt: next.createdAt,
-          updatedAt: next.updatedAt,
-        };
-      });
-      next.connections = snapshot.state.connections.map((connection) => ({
-        ...clone(connection),
-        id: createId(),
-        ecomapId: next.id,
-        sourceNodeId: connection.sourceNodeId === snapshot.state.center.id
-          ? next.center.id
-          : idMap.get(connection.sourceNodeId) ?? connection.sourceNodeId,
-        targetNodeId: connection.targetNodeId === snapshot.state.center.id
-          ? next.center.id
-          : idMap.get(connection.targetNodeId) ?? connection.targetNodeId,
-        createdAt: next.createdAt,
-        updatedAt: next.updatedAt,
-      }));
-      next.notes = clone(snapshot.state.notes).map((note) => ({ ...note, id: createId(), ecomapId: next.id }));
-      await repository.saveDocument(next);
-      setRepoState((state) => state ? { ...state, ecomaps: [next, ...state.ecomaps] } : state);
-      openDocument(next);
+      try {
+        if (!(await persistCurrent(true))) throw new Error("Guarda primero los cambios actuales.");
+        const next = documentFromState(snapshot.state, repoState.workspace.id, `${document?.title ?? "Ecomapa"} · ${snapshot.name}`);
+        await repository.importDocument(next, []);
+        setRepoState(state => state ? { ...state, ecomaps: [next, ...state.ecomaps] } : state);
+        await openDocument(next);
+      } catch (err) {
+        setToast(err instanceof Error ? err.message : "No se pudo duplicar el snapshot.");
+      }
     },
-    [document?.title, openDocument, repoState],
+    [document?.title, openDocument, repoState, persistCurrent],
   );
 
   const openConnectionModal = useCallback(() => {
