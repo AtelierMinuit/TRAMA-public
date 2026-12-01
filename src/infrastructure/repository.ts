@@ -64,8 +64,7 @@ function getBrowserState(): RepositoryState | null {
   try {
     return JSON.parse(raw) as RepositoryState;
   } catch {
-    localStorage.removeItem(BROWSER_STORAGE_KEY);
-    return null;
+    throw new Error("El almacenamiento local está dañado. Se conservó el original para recuperación.");
   }
 }
 
@@ -147,9 +146,13 @@ export class LocalRepository {
       "SELECT id, workspace_id, title, schema_version, app_version, document_json, created_at, updated_at FROM ecomaps WHERE workspace_id = $1 ORDER BY updated_at DESC",
       [workspace.id],
     );
-    const ecomaps = ecomapRows
-      .map((row) => parseJson<Ecomap | null>(row.document_json, null))
-      .filter((document): document is Ecomap => document !== null && typeof document.id === "string" && document.id.length > 0);
+    const ecomaps = ecomapRows.map((row) => {
+      const document = parseJson<Ecomap | null>(row.document_json, null);
+      if (!document || document.id !== row.id || document.workspaceId !== row.workspace_id) {
+        throw new Error("El almacenamiento contiene un ecomapa inválido. Los datos originales se conservaron.");
+      }
+      return document;
+    });
 
     const templateRows = await db.select<Array<Template & { workspace_id: string; state_json: string }>>(
       "SELECT id, workspace_id, name, description, kind, state_json, created_at AS createdAt, updated_at AS updatedAt FROM templates WHERE workspace_id = $1 ORDER BY created_at",
@@ -192,7 +195,7 @@ export class LocalRepository {
     const db = await openDatabase();
     if (!db) {
       const state = getBrowserState();
-      if (!state) return;
+      if (!state) throw new Error("El almacenamiento local no está inicializado.");
       const ecomaps = state.ecomaps.filter((item) => item.id !== document.id);
       setBrowserState({ ...state, ecomaps: [document, ...ecomaps].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) });
       return;
